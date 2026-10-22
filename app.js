@@ -140,10 +140,14 @@ const $$ = (selector, context = document) => [...context.querySelectorAll(select
 const clone = value => JSON.parse(JSON.stringify(value));
 
 let state = clone(DEFAULT_STATE);
+// What storage holds as far as this tab knows; kept current by storage change events.
+let savedState = null;
+let notePending = false;
 let bookmarkTree = null;
 let flatBookmarks = [];
 let bookmarkLoadPromise = null;
 let activeDrawer = null;
+let drawerReturnFocus = null;
 let focusInterval = null;
 let noteSaveTimer = null;
 let toastTimer = null;
@@ -236,42 +240,155 @@ const elements = {
   toast: $("#toast")
 };
 
+const sameValue = (first, second) => JSON.stringify(first) === JSON.stringify(second);
+
+function normalizeFocus(value) {
+  const focus = { ...clone(DEFAULT_STATE.focus), ...(value && typeof value === "object" ? value : {}) };
+  const total = Number.isFinite(focus.total) && focus.total > 0 ? focus.total : FOCUS_DURATION;
+  return {
+    total,
+    remaining: Number.isFinite(focus.remaining) ? Math.min(total, Math.max(0, focus.remaining)) : total,
+    running: focus.running === true && Number.isFinite(focus.endAt),
+    endAt: Number.isFinite(focus.endAt) ? focus.endAt : null,
+    completed: focus.completed === true
+  };
+}
+
+function normalizeShortcuts(value) {
+  if (!Array.isArray(value)) return clone(DEFAULT_SHORTCUTS);
+  // A damaged entry is dropped rather than breaking the whole page while rendering.
+  return value.filter(shortcut => shortcut && typeof shortcut === "object"
+    && typeof shortcut.id === "string" && typeof shortcut.name === "string" && shortcut.name.trim()
+    && typeof shortcut.url === "string" && normalizeAddress(shortcut.url))
+    .slice(0, MAX_SHORTCUTS);
+}
+
+// Turns whatever storage holds (old versions, other tabs, damaged data) into a complete, valid state.
+function normalizeState(saved) {
+  const value = saved && typeof saved === "object" ? saved : {};
+  const next = { ...clone(DEFAULT_STATE), ...clone(value) };
+  if (!SEARCH_ENGINES[next.searchEngine]) next.searchEngine = "duckduckgo";
+  if (!THEMES[next.theme]) next.theme = "auto";
+  next.colors = normalizeColors(next.colors);
+  if (!LAYOUTS.includes(next.layout)) next.layout = "centered";
+  if (typeof next.showAddTile !== "boolean") next.showAddTile = true;
+  if (typeof next.decorations !== "boolean") next.decorations = false;
+  if (!["12", "24"].includes(next.clockFormat)) next.clockFormat = "24";
+  if (typeof next.note !== "string") next.note = "";
+  next.background = normalizeBackground(next.background);
+  next.focus = normalizeFocus(next.focus);
+  next.shortcuts = normalizeShortcuts(next.shortcuts);
+  return next;
+}
+
+async function readSavedState() {
+  if (webext?.storage?.local) return (await webext.storage.local.get(STORAGE_KEY))[STORAGE_KEY];
+  return JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+}
+
 async function loadState() {
   try {
-    let saved;
-    if (webext?.storage?.local) {
-      const result = await webext.storage.local.get(STORAGE_KEY);
-      saved = result[STORAGE_KEY];
-    } else {
-      saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-    }
-
-    if (saved && typeof saved === "object") {
-      state = {
-        ...clone(DEFAULT_STATE),
-        ...saved,
-        focus: { ...clone(DEFAULT_STATE.focus), ...(saved.focus || {}) },
-        shortcuts: Array.isArray(saved.shortcuts) ? saved.shortcuts : clone(DEFAULT_SHORTCUTS)
-      };
-    }
+    const saved = await readSavedState();
+    savedState = saved && typeof saved === "object" ? saved : {};
+    if (saved && typeof saved === "object") state = normalizeState(saved);
   } catch (error) {
+    savedState = null;
     console.warn("Zenified could not load saved preferences.", error);
   }
 }
 
+// Several new tabs are often open at once. Each save writes only the preferences this tab
+// changed on top of what storage holds, so a stale tab never erases another tab's edits.
 async function saveState() {
   try {
     const snapshot = clone(state);
-    if (webext?.storage?.local) {
-      await webext.storage.local.set({ [STORAGE_KEY]: snapshot });
-    } else {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    const known = savedState ? normalizeState(savedState) : null;
+    const merged = { ...(savedState || {}) };
+    for (const [key, value] of Object.entries(snapshot)) {
+      if (!known || !sameValue(value, known[key])) merged[key] = value;
     }
+    if (webext?.storage?.local) {
+      await webext.storage.local.set({ [STORAGE_KEY]: merged });
+    } else {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    }
+    savedState = merged;
     return true;
   } catch (error) {
     console.warn("Zenified could not save preferences.", error);
     return false;
   }
+}
+
+// Adopts preferences another tab saved, keeping any edit this tab has not saved yet.
+function receiveSavedState(saved) {
+  if (!saved || typeof saved !== "object") return;
+  const known = savedState ? normalizeState(savedState) : null;
+  const incoming = normalizeState(saved);
+  savedState = saved;
+  const changes = {};
+  for (const [key, value] of Object.entries(incoming)) {
+    const editedHere = known && !sameValue(state[key], known[key]);
+    if (!editedHere && !sameValue(state[key], value)) changes[key] = value;
+  }
+  applyStateChanges(changes);
+}
+
+function applyStateChanges(changes) {
+  const keys = new Set(Object.keys(changes));
+  if (!keys.size) return;
+  Object.assign(state, clone(changes));
+  if (keys.has("note") && !notePending) elements.quickNote.value = state.note;
+  if (keys.has("layout")) applyLayout();
+  if (keys.has("background")) applyBackground();
+  if (keys.has("searchEngine")) updateSearchEngineUI();
+  if (keys.has("clockFormat")) updateClockControls();
+  if ((keys.has("shortcuts") || keys.has("showAddTile")) && !activeDragId) renderShortcuts();
+  if (keys.has("focus")) {
+    updateFocusUI();
+    runFocusInterval();
+  }
+  if (keys.has("theme") || keys.has("colors")) void applyTheme();
+  else if (keys.has("decorations")) renderDecorations();
+}
+
+function receiveSavedBackground(saved) {
+  if (backgroundBusy) return;
+  backgroundImage = validBackground(saved) ? saved : "";
+  applyBackground();
+}
+
+function flushNote() {
+  if (!notePending) return;
+  clearTimeout(noteSaveTimer);
+  notePending = false;
+  state.note = elements.quickNote.value;
+  // saveState starts the storage write synchronously, so it is sent even while the tab closes.
+  void saveState();
+}
+
+function watchSavedState() {
+  if (webext?.storage?.onChanged) {
+    webext.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local") return;
+      if (changes[STORAGE_KEY]) receiveSavedState(changes[STORAGE_KEY].newValue);
+      if (changes[BACKGROUND_KEY]) receiveSavedBackground(changes[BACKGROUND_KEY].newValue);
+    });
+  } else {
+    // Preview mode: localStorage reports changes made by other tabs.
+    globalThis.addEventListener?.("storage", event => {
+      try {
+        if (event.key === STORAGE_KEY) receiveSavedState(JSON.parse(event.newValue || "null"));
+        if (event.key === BACKGROUND_KEY) receiveSavedBackground(event.newValue);
+      } catch (error) {
+        console.warn("Zenified could not read preferences from another tab.", error);
+      }
+    });
+  }
+  globalThis.addEventListener?.("pagehide", flushNote);
+  document.addEventListener?.("visibilitychange", () => {
+    if (document.hidden) flushNote();
+  });
 }
 
 function svg(pathData, viewBox = "0 0 24 24") {
@@ -375,22 +492,20 @@ function clearAutoPalette() {
   elements.root.removeAttribute("data-custom-colors");
 }
 
-async function applyAutoTheme(applicationId) {
-  clearAutoPalette();
-  const systemDark = matchMedia("(prefers-color-scheme: dark)").matches;
-  let colors = {};
-  let syncedWithBrowser = false;
-
+async function readBrowserColors() {
   try {
     const current = await webext?.theme?.getCurrent?.();
-    if (current?.colors && Object.keys(current.colors).length) {
-      colors = current.colors;
-      syncedWithBrowser = true;
-    }
+    if (current?.colors && Object.keys(current.colors).length) return current.colors;
   } catch (error) {
     console.info("Browser theme colors are not exposed in this context.", error);
   }
-  if (applicationId !== themeApplicationId) return;
+  return null;
+}
+
+function applyAutoTheme(browserColors) {
+  const systemDark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const colors = browserColors || {};
+  const syncedWithBrowser = Boolean(browserColors);
 
   const base = parseColor(colors.toolbar) || parseColor(colors.frame) || parseColor(colors.sidebar) || (systemDark ? [19, 18, 27] : [242, 240, 237]);
   const suppliedText = parseColor(colors.toolbar_text) || parseColor(colors.tab_text) || parseColor(colors.sidebar_text);
@@ -447,13 +562,16 @@ async function applyAutoTheme(applicationId) {
 
 async function applyTheme(theme = state.theme) {
   const applicationId = ++themeApplicationId;
+  // Browser colors arrive asynchronously. The current palette stays on screen until they do,
+  // then the whole palette is swapped synchronously, so no frame shows the default colors.
+  const browserColors = theme === "auto" ? await readBrowserColors() : null;
+  if (applicationId !== themeApplicationId) return;
   clearAutoPalette();
   elements.root.dataset.theme = theme;
   elements.root.style.colorScheme = "";
 
   if (theme === "auto") {
-    await applyAutoTheme(applicationId);
-    if (applicationId !== themeApplicationId) return;
+    applyAutoTheme(browserColors);
   } else {
     elements.paletteStatus.textContent = `${THEMES[theme].name} · default colors`;
     setSyncBadge("Default");
@@ -477,6 +595,30 @@ async function applyTheme(theme = state.theme) {
     button.classList.toggle("active", selected);
     button.setAttribute("aria-pressed", String(selected));
   });
+  rememberPaintHint();
+}
+
+// boot.js replays this before the first paint of the next tab, before saved preferences load.
+const PAINT_HINT_KEY = "zenifiedPaint";
+const PAINT_HINT_ATTRIBUTES = ["data-theme", "data-layout", "data-auto-mode", "data-custom-colors"];
+
+function rememberPaintHint() {
+  try {
+    const props = {};
+    [...CUSTOM_COLOR_PROPERTIES, "--accent-2-text"].forEach(name => {
+      const value = elements.root.style.getPropertyValue(name);
+      if (value) props[name] = value;
+    });
+    const attrs = {};
+    PAINT_HINT_ATTRIBUTES.forEach(name => {
+      const value = elements.root.getAttribute(name);
+      if (value) attrs[name] = value;
+    });
+    const scheme = $("meta[name='color-scheme']").content;
+    localStorage.setItem(PAINT_HINT_KEY, JSON.stringify({ attrs, props, scheme }));
+  } catch {
+    // Without a hint the next tab shows the default palette briefly; nothing else depends on it.
+  }
 }
 
 function renderDecorations() {
@@ -729,6 +871,7 @@ function applyLayout(layout = state.layout) {
     button.classList.toggle("active", selected);
     button.setAttribute("aria-pressed", String(selected));
   });
+  rememberPaintHint();
 }
 
 function normalizeBackground(preferences) {
@@ -740,16 +883,18 @@ function normalizeBackground(preferences) {
   };
 }
 
+// Only accept locally generated JPEG data, never URLs or arbitrary CSS.
+function validBackground(saved) {
+  return typeof saved === "string" && saved.length <= 4 * 1024 * 1024
+    && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(saved);
+}
+
 async function loadBackground() {
   try {
     const saved = webext?.storage?.local
       ? (await webext.storage.local.get(BACKGROUND_KEY))[BACKGROUND_KEY]
       : localStorage.getItem(BACKGROUND_KEY);
-    // Only accept locally generated JPEG data, never URLs or arbitrary CSS.
-    if (typeof saved === "string" && saved.length <= 4 * 1024 * 1024
-      && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(saved)) {
-      backgroundImage = saved;
-    }
+    if (validBackground(saved)) backgroundImage = saved;
   } catch (error) {
     console.warn("Zenified could not load the background picture.", error);
     elements.backgroundStatus.textContent = "Could not load the saved picture. Try choosing it again.";
@@ -927,8 +1072,13 @@ function normalizeAddress(value) {
   const input = value.trim();
   if (!input) return null;
 
-  const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(input);
-  const candidate = hasScheme ? input : `https://${input}`;
+  // Only "scheme://" counts as a scheme, so "localhost:3000" or "example.com:8080" stay host:port.
+  // Any other "name:" prefix must be a port; javascript:, about: or mailto: are refused.
+  const hasScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(input);
+  if (!hasScheme && /^[a-z][a-z\d+.-]*:(?!\d)/i.test(input)) return null;
+  // Local servers rarely have certificates, so they get http like Firefox's address bar.
+  const isLocal = /^(localhost|[^/:\s]+\.localhost|127(\.\d{1,3}){3}|\[::1\])(:\d+)?(\/|$)/i.test(input);
+  const candidate = hasScheme ? input : `${isLocal ? "http" : "https"}://${input}`;
   try {
     const url = new URL(candidate);
     const allowed = ["http:", "https:", "ftp:"];
@@ -940,8 +1090,8 @@ function normalizeAddress(value) {
 
 function looksLikeAddress(query) {
   return /^[a-z][a-z\d+.-]*:\/\//i.test(query)
-    || /^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?(\/|$)/i.test(query)
-    || (/^[^\s]+\.[a-z]{2,}(\/[^\s]*)?$/i.test(query) && !query.includes(" "));
+    || /^(localhost|[^/:\s]+\.localhost|\d{1,3}(\.\d{1,3}){3}|\[::1\])(:\d+)?(\/|$)/i.test(query)
+    || /^[^\s/:]+\.[a-z]{2,}(:\d+)?(\/\S*)?$/i.test(query);
 }
 
 function handleSearch(event) {
@@ -1665,15 +1815,22 @@ async function loadBookmarks(force = false) {
   }
 }
 
+// An open drawer behaves like a dialog: the page behind it cannot take focus.
+function setPageInert(inert) {
+  $$(".topbar, .page-shell, .footer").forEach(region => { region.inert = inert; });
+}
+
 function openDrawer(name) {
   closeEngineMenu();
   closeSearchSuggestions();
   const drawer = name === "bookmarks" ? elements.bookmarksDrawer : elements.settingsDrawer;
   const other = name === "bookmarks" ? elements.settingsDrawer : elements.bookmarksDrawer;
+  if (!activeDrawer) drawerReturnFocus = document.activeElement;
   other.classList.remove("open");
-  other.setAttribute("aria-hidden", "true");
+  other.inert = true;
   drawer.classList.add("open");
-  drawer.setAttribute("aria-hidden", "false");
+  drawer.inert = false;
+  setPageInert(true);
   elements.scrim.hidden = false;
   requestAnimationFrame(() => elements.scrim.classList.add("visible"));
   activeDrawer = drawer;
@@ -1691,12 +1848,17 @@ function openDrawer(name) {
 
 function closeDrawers() {
   if (!activeDrawer) return;
+  const restoreFocus = activeDrawer.contains(document.activeElement);
   elements.bookmarksDrawer.classList.remove("open");
   elements.settingsDrawer.classList.remove("open");
-  elements.bookmarksDrawer.setAttribute("aria-hidden", "true");
-  elements.settingsDrawer.setAttribute("aria-hidden", "true");
+  // Closed drawers stay out of the tab order and the accessibility tree.
+  elements.bookmarksDrawer.inert = true;
+  elements.settingsDrawer.inert = true;
+  setPageInert(false);
   elements.scrim.classList.remove("visible");
   activeDrawer = null;
+  if (restoreFocus && drawerReturnFocus?.isConnected) drawerReturnFocus.focus({ preventScroll: true });
+  drawerReturnFocus = null;
   setTimeout(() => {
     if (!activeDrawer) elements.scrim.hidden = true;
   }, 250);
@@ -1765,9 +1927,11 @@ function completeFocus() {
 
 function handleNoteInput() {
   clearTimeout(noteSaveTimer);
+  notePending = true;
   elements.noteStatus.textContent = "Saving…";
   elements.noteStatus.classList.add("visible");
   noteSaveTimer = setTimeout(async () => {
+    notePending = false;
     state.note = elements.quickNote.value;
     await saveState();
     elements.noteStatus.textContent = "Saved locally";
@@ -1974,17 +2138,9 @@ async function initialize() {
   updateClock();
   setInterval(updateClock, 1000);
   await loadState();
-  if (!SEARCH_ENGINES[state.searchEngine]) state.searchEngine = "duckduckgo";
-  if (!THEMES[state.theme]) state.theme = "auto";
-  state.colors = normalizeColors(state.colors);
-  if (!LAYOUTS.includes(state.layout)) state.layout = "centered";
-  if (typeof state.showAddTile !== "boolean") state.showAddTile = true;
-  if (typeof state.decorations !== "boolean") state.decorations = false;
-  if (!["12", "24"].includes(state.clockFormat)) state.clockFormat = "24";
-  state.background = normalizeBackground(state.background);
   await loadBackground();
 
-  elements.quickNote.value = state.note || "";
+  elements.quickNote.value = state.note;
   renderSearchEngines();
   applyLayout();
   applyBackground();
@@ -1993,6 +2149,7 @@ async function initialize() {
   updateFocusUI();
   runFocusInterval();
   bindEvents();
+  watchSavedState();
   await applyTheme();
 }
 

@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="theme-styles.css">
     <link rel="stylesheet" href="decorations.css">
+    <script src="boot.js"></script>
   </head>
   <body>
     <div class="custom-background" id="customBackground" aria-hidden="true" hidden></div>
@@ -130,7 +131,7 @@
 
     <div class="scrim" id="scrim" hidden></div>
 
-    <aside class="drawer bookmarks-drawer" id="bookmarksDrawer" aria-labelledby="bookmarksTitle" aria-hidden="true">
+    <aside class="drawer bookmarks-drawer" id="bookmarksDrawer" aria-labelledby="bookmarksTitle" inert>
       <div class="drawer-header">
         <div>
           <p class="eyebrow">Firefox library</p>
@@ -154,7 +155,7 @@
       <div class="drawer-footer"><span id="bookmarkCount">0 bookmarks</span><span>Private to your browser</span></div>
     </aside>
 
-    <aside class="drawer settings-drawer" id="settingsDrawer" aria-labelledby="settingsTitle" aria-hidden="true">
+    <aside class="drawer settings-drawer" id="settingsDrawer" aria-labelledby="settingsTitle" inert>
       <div class="drawer-header">
         <div>
           <p class="eyebrow">Make it yours</p>
