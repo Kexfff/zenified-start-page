@@ -16,7 +16,7 @@ function harness(extension = false) {
     return nodes.get(selector);
   };
   const context = vm.createContext({
-    document: { documentElement: node('root'), querySelector: node },
+    document: { documentElement: node('root'), querySelector: node, querySelectorAll: () => [] },
     localStorage: {
       getItem: key => storage.get(key) ?? null,
       setItem: (key, value) => storage.set(key, value),

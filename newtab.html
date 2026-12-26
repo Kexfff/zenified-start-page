@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="auto" data-layout="centered">
+<html lang="en" data-theme="auto" data-layout="astra" data-scene="orbit">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,9 +8,15 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="theme-styles.css">
     <link rel="stylesheet" href="decorations.css">
+    <link rel="stylesheet" href="astra.css">
+    <link rel="stylesheet" href="studio.css">
     <script src="boot.js"></script>
   </head>
   <body>
+    <div class="sky astra-only" aria-hidden="true">
+      <canvas id="stars" width="2000" height="1200"></canvas>
+      <div class="starlight" id="starlight"></div>
+    </div>
     <div class="custom-background" id="customBackground" aria-hidden="true" hidden></div>
     <div class="ambient ambient-one" aria-hidden="true"></div>
     <div class="ambient ambient-two" aria-hidden="true"></div>
@@ -18,15 +24,30 @@
 
     <header class="topbar">
       <a class="brand" href="#main" aria-label="Zenified home">
+        <svg class="astra-only north-star" viewBox="0 0 40 40" aria-hidden="true">
+          <path d="M20 0C22 15 24 17 38 20 24 22 22 25 20 40 18 25 16 22 2 20 16 17 18 15 20 0Z"/>
+          <ellipse cx="20" cy="20" rx="21" ry="7" transform="rotate(-39 20 20)"/>
+        </svg>
+        <span class="astra-only">Astra</span>
         <span class="brand-mark" aria-hidden="true"><span></span></span>
-        <span>zenified</span>
+        <span class="classic-only">zenified</span>
       </a>
 
+      <nav class="astra-only spaces" aria-label="Workspaces">
+        <div id="spaceList"></div>
+        <button type="button" id="newSpace" aria-label="New workspace" title="New workspace"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+      </nav>
       <nav class="top-actions" aria-label="Page tools">
-        <button class="quiet-button" id="bookmarksButton" type="button">
+        <button class="icon-button astra-only" id="launch" aria-label="Commands" title="Commands (Ctrl or Cmd + K)">
+          <svg viewBox="0 0 24 24"><path d="M9 9H6a3 3 0 1 1 3-3v12a3 3 0 1 1-3-3h12a3 3 0 1 1-3 3V6a3 3 0 1 1 3 3Z"/></svg>
+        </button>
+        <button class="quiet-button" id="bookmarksButton" title="Bookmarks" type="button" aria-label="Bookmarks">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.75 4.75A1.75 1.75 0 0 1 8.5 3h7a1.75 1.75 0 0 1 1.75 1.75V20l-5.25-3.1L6.75 20V4.75Z"/></svg>
           <span>Bookmarks</span>
           <span class="key-combo" aria-hidden="true"><kbd>Alt</kbd><kbd>B</kbd></span>
+        </button>
+        <button class="icon-button astra-only" id="quietButton" type="button" aria-label="Enter quiet view" title="Quiet view">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4m6 0h4a1 1 0 0 1 1 1v4m0 6v4a1 1 0 0 1-1 1h-4m-6 0H5a1 1 0 0 1-1-1v-4"/></svg>
         </button>
         <button class="icon-button" id="settingsButton" type="button" aria-label="Customize start page" title="Customize">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6"/></svg>
@@ -35,10 +56,21 @@
     </header>
 
     <main id="main" class="page-shell">
+      <div class="astra-only orbital">
+        <div class="system">
+          <canvas width="1600" height="450" id="farRings"></canvas>
+          <canvas width="640" height="640" id="globe" tabindex="0" role="img" aria-label="Zephyr, a rotating gas giant. Drag or use arrow keys to spin."></canvas>
+          <canvas width="1600" height="450" id="rings"></canvas>
+          <span class="moon"></span>
+        </div>
+        <button type="button" class="world-button" popovertarget="scenePanel" title="Change world">
+          <span></span><b id="worldName">Zephyr</b><svg viewBox="0 0 24 24"><path d="m6 10 6 6 6-6"/></svg>
+        </button>
+      </div>
       <section class="hero" aria-labelledby="greeting">
         <button class="clock-block" id="clockToggle" type="button" title="Toggle 12/24-hour time" aria-label="Toggle 12/24-hour time">
           <span id="clock" class="clock">00:00</span>
-          <span id="date" class="date">Monday, July 13</span>
+          <span id="date" class="date"></span>
         </button>
         <h1 id="greeting">Good evening.</h1>
         <p class="hero-subtitle" id="heroSubtitle">Where would you like to go?</p>
@@ -48,13 +80,15 @@
         <form class="search-shell" id="searchForm" autocomplete="off">
           <div class="engine-picker">
             <button id="engineButton" class="engine-button" type="button" aria-haspopup="listbox" aria-expanded="false">
-              <span class="engine-glyph" id="engineGlyph">D</span>
+              <svg class="astra-only search-symbol" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+              <span class="engine-glyph" id="engineGlyph" aria-hidden="true">D</span>
               <span class="sr-only" id="engineLabel">DuckDuckGo</span>
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 8 3 3 3-3"/></svg>
             </button>
             <div class="engine-menu popover" id="engineMenu" role="listbox" aria-label="Search engine"></div>
           </div>
           <input id="searchInput" type="search" spellcheck="false" enterkeyhint="search" placeholder="Search the web or enter an address" aria-label="Search the web or enter an address" role="combobox" aria-autocomplete="list" aria-controls="suggestionList" aria-expanded="false">
+          <button type="button" class="astra-only slash" id="openCommands" title="Commands" aria-label="Open commands">Ctrl K</button>
           <span class="search-hint" aria-hidden="true"><kbd>Ctrl</kbd><kbd>K</kbd></span>
           <button class="search-submit" type="submit" aria-label="Search">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>
@@ -84,7 +118,7 @@
       </section>
 
       <section class="widget-grid" aria-label="Widgets">
-        <article class="widget focus-widget">
+        <article class="widget focus-widget" id="focusPanel" aria-label="Focus timer">
           <div class="widget-copy">
             <div class="widget-heading">
               <span class="widget-icon">
@@ -107,9 +141,14 @@
               </button>
             </div>
           </div>
+          <div class="astra-only durations" role="group" aria-label="Focus duration">
+            <button type="button" data-minutes="15">15 min</button>
+            <button type="button" data-minutes="25">25 min</button>
+            <button type="button" data-minutes="50">50 min</button>
+          </div>
         </article>
 
-        <article class="widget note-widget">
+        <article class="widget note-widget" id="notePanel" aria-label="Quick note">
           <div class="widget-heading">
             <span class="widget-icon">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2 5h6M9 13h4"/></svg>
@@ -121,6 +160,122 @@
         </article>
       </section>
     </main>
+
+    <section class="astra-only board" aria-label="Workspace widgets" id="board">
+      <article class="module" id="planner" data-widget="Planner">
+        <header>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="4"/><path d="M7 3v4m10-4v4M3 11h18"/></svg>
+          <button type="button" id="today" title="Return to today">Today</button>
+          <div class="week-nav">
+            <button type="button" id="prevWeek" aria-label="Previous week"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></button>
+            <button type="button" id="nextWeek" aria-label="Next week"><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button>
+          </div>
+        </header>
+        <div id="week" role="group" aria-label="Select date"></div>
+        <div id="agenda"></div>
+        <form id="planForm">
+          <button aria-label="Add task" type="submit"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+          <input type="text" id="planText" maxlength="120" placeholder="Add a task…" aria-label="Add task for selected day" autocomplete="off">
+        </form>
+      </article>
+      <article class="module" id="session" data-widget="Focus">
+        <header>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12h.01"/></svg>
+          <span>Focus</span>
+          <button id="stats" type="button" title="Session history" aria-label="Focus history"><svg viewBox="0 0 24 24"><path d="M4 20v-6m5 6V7m5 13V4m5 16V9"/></svg></button>
+        </header>
+        <div class="session-body">
+          <button type="button" id="dial" title="Enter quiet view">
+            <svg viewBox="0 0 120 120" aria-hidden="true">
+              <circle cx="60" cy="60" r="56" pathLength="100" stroke-dasharray=".1 1.15"/>
+              <circle cx="60" cy="60" r="49"/>
+              <circle id="elapsed" cx="60" cy="60" r="49" pathLength="100" stroke-dasharray="100"/>
+            </svg>
+            <span id="digits">25:00</span>
+          </button>
+          <div class="session-side">
+            <select id="target" aria-label="Focus on a task"><option value="">Open focus</option></select>
+            <div class="intervals">
+              <button type="button" data-minutes="15">15m</button>
+              <button type="button" data-minutes="25">25m</button>
+              <button type="button" data-minutes="50">50m</button>
+            </div>
+            <div class="play-buttons">
+              <button type="button" id="start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l13-8Z"/></svg><span>Start</span></button>
+              <button type="button" id="restart" title="Reset session" aria-label="Reset session"><svg viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/></svg></button>
+            </div>
+          </div>
+        </div>
+      </article>
+      <article class="module" id="ambience" data-widget="Soundscapes">
+        <header>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
+          <span>Soundscapes</span>
+          <button type="button" id="mix" title="Mix sounds" aria-label="Mix sounds"><svg viewBox="0 0 24 24"><path d="M5 3v11m7-11v4m7-4v8M5 18v3m7-10v10m7-6v6"/><circle cx="5" cy="16" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="19" cy="13" r="2"/></svg></button>
+        </header>
+        <div class="listening">
+          <div><strong id="trackTitle">Cabin rain</strong><div class="wave" id="wave" aria-hidden="true"></div></div>
+          <div class="transport">
+            <button id="prevTrack" aria-label="Previous sound"><svg viewBox="0 0 24 24"><path d="M6 5v14m13-14L9 12l10 7Z"/></svg></button>
+            <button id="listen" aria-label="Play ambience"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8Z"/></svg></button>
+            <button id="nextTrack" aria-label="Next sound"><svg viewBox="0 0 24 24"><path d="M18 5v14M5 5l10 7-10 7Z"/></svg></button>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <nav class="astra-only dock" aria-label="Astra tools">
+      <button type="button" class="scene-button" aria-label="Choose a scene" popovertarget="scenePanel" title="Change scene">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><circle cx="9" cy="10" r="1.5"/><path d="m4 18 4-4 3 3 5-6 5 5"/></svg>
+        <span id="sceneName">Twilight Bay</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+      </button>
+      <div class="tools">
+        <button type="button" id="library"><svg viewBox="0 0 24 24"><rect x="6" y="7" width="15" height="13" rx="3"/><path d="M3 15V6a3 3 0 0 1 3-3h11"/></svg><span>Saved tabs</span></button>
+        <button type="button" id="arrange" aria-label="Edit widgets"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M14 17.5h7m-3.5-3.5v7"/></svg><span>Edit widgets</span></button>
+        <button type="button" popovertarget="focusPanel" title="Focus timer">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m6 2 2-2m-8 8 3-4"/></svg>
+          <span id="focusLabel">Focus</span>
+        </button>
+        <button type="button" popovertarget="notePanel" aria-label="Notes" title="Quick note">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 21H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v8l-7 7ZM14 21v-5a2 2 0 0 1 2-2h5M7 8h10M7 12h4"/></svg>
+          <span>Notes</span>
+        </button>
+        <button type="button" popovertarget="taskPanel" aria-label="Tasks" title="Tasks">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="m8 12 3 3 5-6"/></svg>
+          <span>Tasks</span><span id="taskCount" hidden></span>
+        </button>
+      </div>
+    </nav>
+
+    <section popover id="scenePanel" class="sky-panel" aria-label="Choose a scene">
+      <h2>Scenes</h2>
+      <div class="scene-choices">
+        <button type="button" data-scene-choice="orbit">Zephyr</button>
+        <button type="button" data-scene-choice="ember">Ember</button>
+        <button type="button" data-scene-choice="tidal">Tide</button>
+        <button type="button" data-scene-choice="twilight">Twilight Bay</button>
+        <button type="button" data-scene-choice="alpine">Polar Lake</button>
+        <button type="button" data-scene-choice="dunes">Solar Dunes</button>
+        <button type="button" data-scene-choice="photo" id="photoChoice">Your photo</button>
+      </div>
+      <label class="motion-choice"><input type="checkbox" id="motionToggle"> Planet rotation and shooting stars</label>
+    </section>
+
+    <section popover id="taskPanel" class="sky-panel" aria-label="Tasks">
+      <h2>Tasks</h2>
+      <form id="taskForm">
+        <input id="taskInput" placeholder="Add a task…" maxlength="120" aria-label="New task" autocomplete="off" required autofocus>
+        <button type="submit" aria-label="Add task"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+      </form>
+      <ul id="tasks"></ul>
+      <div class="task-summary"><span id="taskStatus" role="status"></span><button type="button" id="clearDone">Clear completed</button></div>
+    </section>
+
+    <div id="quietSky" aria-hidden="true"></div>
+    <button id="leaveQuiet" type="button" aria-label="Exit quiet view" title="Exit quiet view (Esc)">
+      <span id="quietTime"></span><span id="quietLabel"></span>
+    </button>
 
     <footer class="footer">
       <span class="palette-dot" aria-hidden="true"></span>
@@ -169,6 +324,11 @@
         <section class="settings-group" aria-labelledby="layoutHeading">
           <div class="settings-label"><div><h3 id="layoutHeading">Layout</h3><p>Change the rhythm and composition of the page.</p></div></div>
           <div class="layout-grid" id="layoutGrid">
+            <button class="layout-card" data-layout-choice="astra" type="button">
+              <span class="layout-preview layout-preview-astra" aria-hidden="true"></span>
+              <strong>Astra</strong><small>Interactive worlds &amp; workspaces</small>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10 3 3 7-7"/></svg>
+            </button>
             <button class="layout-card" data-layout-choice="centered" type="button">
               <span class="layout-preview layout-preview-centered" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
               <strong>Centered</strong><small>Calm &amp; balanced</small>
@@ -357,6 +517,20 @@
       </div>
     </aside>
 
+    <dialog class="station" id="launcher" aria-label="Command menu">
+      <div class="command-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 6 6"/></svg>
+        <input id="commandQuery" type="search" role="combobox" aria-controls="commands" aria-expanded="true" autofocus autocomplete="off" placeholder="Find a shortcut, task, workspace or action…" aria-label="Find a command">
+        <button data-dismiss>Esc</button>
+      </div>
+      <div id="commands" role="listbox" aria-label="Actions"></div>
+      <div class="command-foot">↑ ↓ &nbsp; Navigate <span>↵ &nbsp; Select</span></div>
+    </dialog>
+    <dialog class="station" id="panel" aria-labelledby="panelTitle">
+      <header><h2 id="panelTitle"></h2><button data-dismiss aria-label="Close"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
+      <div id="panelBody"></div>
+    </dialog>
+
     <dialog class="shortcut-dialog" id="shortcutDialog">
       <form id="shortcutForm" method="dialog">
         <div class="dialog-header">
@@ -379,6 +553,8 @@
     </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="orbit.js"></script>
+    <script src="studio.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

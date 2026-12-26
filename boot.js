@@ -8,7 +8,7 @@
     const hint = JSON.parse(localStorage.getItem("zenifiedPaint") || "null");
     if (!hint || typeof hint !== "object") return;
     const root = document.documentElement;
-    for (const name of ["data-theme", "data-layout", "data-auto-mode", "data-custom-colors"]) {
+    for (const name of ["data-theme", "data-layout", "data-scene", "data-auto-mode", "data-custom-colors"]) {
       const value = hint.attrs?.[name];
       if (typeof value === "string" && /^[a-z0-9-]{1,32}$/.test(value)) root.setAttribute(name, value);
     }

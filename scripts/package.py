@@ -9,7 +9,15 @@ from zipfile import ZIP_DEFLATED, ZipFile
 def main():
     root = Path(__file__).resolve().parent.parent
     manifest = json.loads((root / "manifest.json").read_text())
-    files = ["manifest.json", "newtab.html", "boot.js", "app.js", "styles.css", "theme-styles.css", "decorations.css", "LICENSE"]
+    files = [
+        "manifest.json", "newtab.html", "boot.js", "app.js", "LICENSE",
+        "styles.css", "theme-styles.css", "decorations.css", "astra.css",
+        "studio.css", "studio.js", "orbit.js", "scenes/zephyr.webp", "scenes/space.webp",
+        "sounds/rain.ogg", "sounds/waves.ogg", "sounds/fire.ogg",
+        "scenes/twilight.webp", "scenes/alpine.webp", "scenes/dunes.webp",
+        "icons/github.svg", "icons/youtube.svg", "icons/reddit.svg",
+        "icons/gmail.svg", "icons/calendar.svg",
+    ]
     files.extend(sorted(set(manifest["icons"].values())))
     for name in files:
         if not (root / name).is_file():

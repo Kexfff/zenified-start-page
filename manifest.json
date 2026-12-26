@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Zenified Start Page",
-  "version": "1.6.1",
-  "description": "A calm, theme-aware new tab page with search, shortcuts, bookmarks, notes, and focus tools.",
+  "version": "2.0.0",
+  "description": "Organize tabs in workspaces, plan your day and focus with interactive planets and ambient sound.",
   "permissions": [
     "bookmarks",
     "history",
     "storage",
     "theme"
   ],
+  "optional_permissions": ["tabs"],
   "chrome_url_overrides": {
     "newtab": "newtab.html"
   },

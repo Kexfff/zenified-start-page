@@ -27,7 +27,9 @@ const THEMES = {
   terminal: { name: "Terminal", light: false },
   redline: { name: "Redline", light: false }
 };
-const LAYOUTS = ["centered", "split", "compact", "dashboard", "sidebar", "panorama"];
+const SCENES = { orbit: "Zephyr", tidal: "Tide", ember: "Ember", twilight: "Twilight Bay", alpine: "Polar Lake", dunes: "Solar Dunes", photo: "Your photo" };
+const MAX_TASKS = 50;
+const LAYOUTS = ["astra", "centered", "split", "compact", "dashboard", "sidebar", "panorama"];
 const DECORATION_THEMES = {
   auto: "bokeh", prism: "shard", still: "ripple", material: "cookie",
   "material-dark": "cookie", nocturne: "moonlit", amoled: "starfield", aurora: "aurora",
@@ -104,10 +106,82 @@ const DEFAULT_SHORTCUTS = [
   { id: "calendar", name: "Calendar", url: "https://calendar.google.com" }
 ];
 
+const WIDGETS = ["planner", "session", "ambience"];
+const DEFAULT_SPACES = [
+  { id: "work", name: "Work", scene: "tidal", shortcuts: [3, 4, 0].map(i => DEFAULT_SHORTCUTS[i]), tasks: [], note: "", stacks: [] },
+  { id: "study", name: "Study", scene: "ember", shortcuts: [1, 4].map(i => DEFAULT_SHORTCUTS[i]), tasks: [], note: "", stacks: [] }
+];
+
+// The original fields are Home. Each tab can stay on its own workspace.
+let activeSpace = "home";
+let studio = null;
+function desk(id = activeSpace) {
+  return state.spaces.find(space => space.id === id) || state;
+}
+
+function safeTab(tab) {
+  if (!tab || typeof tab.url !== "string" || tab.url.length > 4096 || tab.incognito) return null;
+  try {
+    const url = new URL(tab.url);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+    return { title: String(tab.title || url.hostname).slice(0, 120), url: url.href };
+  } catch {
+    return null;
+  }
+}
+
+function normalizeStacks(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 12).map(stack => ({
+    name: String(stack?.name || "Saved tabs").slice(0, 45),
+    tabs: Array.isArray(stack?.tabs) ? stack.tabs.map(safeTab).filter(Boolean).slice(0, 50) : []
+  })).filter(stack => stack.tabs.length);
+}
+
+function normalizeSpaces(value) {
+  if (!Array.isArray(value)) return clone(DEFAULT_SPACES);
+  const seen = new Set(["home"]);
+  const spaces = [];
+  for (const space of value) {
+    if (!space || typeof space.id !== "string" || !/^[a-z0-9-]{1,48}$/.test(space.id) || seen.has(space.id)
+      || typeof space.name !== "string" || !space.name.trim()) continue;
+    seen.add(space.id);
+    spaces.push({
+      id: space.id, name: space.name.trim().slice(0, 20),
+      scene: typeof space.scene === "string" && Object.hasOwn(SCENES, space.scene) ? space.scene : "orbit",
+      shortcuts: normalizeShortcuts(space.shortcuts), tasks: normalizeTasks(space.tasks),
+      note: typeof space.note === "string" ? space.note.slice(0, 500) : "",
+      stacks: normalizeStacks(space.stacks)
+    });
+    if (spaces.length === 7) break;
+  }
+  return spaces;
+}
+
+function dateKey(date = new Date()) {
+  const pad = number => String(number).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`;
+}
+
+function recordSession(focus) {
+  const end = focus.endAt;
+  if (!end || state.sessions.some(item => item.end === end)) return;
+  state.sessions = [{ end, minutes: Math.round(focus.total / 60), task: state.focusTask?.text || "" },
+    ...state.sessions].slice(0, 180);
+}
+
 const DEFAULT_STATE = {
+  spaces: DEFAULT_SPACES,
+  stacks: [],
+  sessions: [],
+  focusTask: null,
+  widgets: WIDGETS,
   theme: "auto",
   colors: null,
-  layout: "centered",
+  layout: "astra",
+  scene: "photo", // Use a saved photo when available, otherwise Zephyr.
+  shootingStars: true,
+  tasks: [],
   background: { dim: 35, blur: 0, position: "center" },
   showAddTile: true,
   decorations: false,
@@ -150,6 +224,7 @@ let activeDrawer = null;
 let drawerReturnFocus = null;
 let focusInterval = null;
 let noteSaveTimer = null;
+let noteStatusTimer = null;
 let toastTimer = null;
 let activeDragId = null;
 let dragStartOrder = "";
@@ -267,10 +342,25 @@ function normalizeShortcuts(value) {
 function normalizeState(saved) {
   const value = saved && typeof saved === "object" ? saved : {};
   const next = { ...clone(DEFAULT_STATE), ...clone(value) };
-  if (!SEARCH_ENGINES[next.searchEngine]) next.searchEngine = "duckduckgo";
-  if (!THEMES[next.theme]) next.theme = "auto";
+  if (typeof next.searchEngine !== "string" || !Object.hasOwn(SEARCH_ENGINES, next.searchEngine)) next.searchEngine = "duckduckgo";
+  if (typeof next.theme !== "string" || !Object.hasOwn(THEMES, next.theme)) next.theme = "auto";
   next.colors = normalizeColors(next.colors);
-  if (!LAYOUTS.includes(next.layout)) next.layout = "centered";
+  // Older saves can omit default fields. Keep an existing custom theme on its original layout.
+  if (!LAYOUTS.includes(next.layout) || (!value.layout && (value.theme || value.colors || value.decorations))) {
+    next.layout = "centered";
+  }
+  if (typeof next.scene !== "string" || !Object.hasOwn(SCENES, next.scene)) next.scene = DEFAULT_STATE.scene;
+  next.shootingStars = next.shootingStars !== false;
+  next.tasks = normalizeTasks(next.tasks);
+  next.spaces = normalizeSpaces(next.spaces);
+  next.stacks = normalizeStacks(next.stacks);
+  next.widgets = Array.isArray(next.widgets) ? [...new Set(next.widgets.filter(id => WIDGETS.includes(id)))] : [...WIDGETS];
+  next.sessions = Array.isArray(next.sessions) ? next.sessions.filter(item => Number.isSafeInteger(item?.end)
+    && item.end > 0 && item.end < 8640000000000000 && Number.isFinite(item.minutes) && item.minutes > 0)
+    .slice(0, 180).map(item => ({ end: item.end, minutes: item.minutes, task: String(item.task || "").slice(0, 120) })) : [];
+  const task = next.focusTask;
+  next.focusTask = task && [task.space, task.id, task.text].every(field => typeof field === "string")
+    ? { space: task.space, id: task.id, text: task.text.slice(0, 120) } : null;
   if (typeof next.showAddTile !== "boolean") next.showAddTile = true;
   if (typeof next.decorations !== "boolean") next.decorations = false;
   if (!["12", "24"].includes(next.clockFormat)) next.clockFormat = "24";
@@ -297,15 +387,24 @@ async function loadState() {
   }
 }
 
+// Counting down is derived from endAt. A tick must not look like a local edit
+// when another tab pauses or resets the timer.
+function samePreference(key, a, b) {
+  if (key === "focus" && a.running && b.running) {
+    return a.endAt === b.endAt && a.total === b.total;
+  }
+  return sameValue(a, b);
+}
+
 // Several new tabs are often open at once. Each save writes only the preferences this tab
 // changed on top of what storage holds, so a stale tab never erases another tab's edits.
 async function saveState() {
   try {
     const snapshot = clone(state);
     const known = savedState ? normalizeState(savedState) : null;
-    const merged = { ...(savedState || {}) };
+    const merged = { ...(savedState || {}), layout: snapshot.layout };
     for (const [key, value] of Object.entries(snapshot)) {
-      if (!known || !sameValue(value, known[key])) merged[key] = value;
+      if (!known || !samePreference(key, value, known[key])) merged[key] = value;
     }
     if (webext?.storage?.local) {
       await webext.storage.local.set({ [STORAGE_KEY]: merged });
@@ -328,8 +427,8 @@ function receiveSavedState(saved) {
   savedState = saved;
   const changes = {};
   for (const [key, value] of Object.entries(incoming)) {
-    const editedHere = known && !sameValue(state[key], known[key]);
-    if (!editedHere && !sameValue(state[key], value)) changes[key] = value;
+    const editedHere = known && !samePreference(key, state[key], known[key]);
+    if (!editedHere && !samePreference(key, state[key], value)) changes[key] = value;
   }
   applyStateChanges(changes);
 }
@@ -338,9 +437,22 @@ function applyStateChanges(changes) {
   const keys = new Set(Object.keys(changes));
   if (!keys.size) return;
   Object.assign(state, clone(changes));
-  if (keys.has("note") && !notePending) elements.quickNote.value = state.note;
+  if (keys.has("spaces")) {
+    if (activeSpace !== "home") {
+      ["note", "shortcuts", "tasks", "scene"].forEach(key => keys.add(key));
+      if (desk() === state) {
+        activeSpace = "home";
+        notePending = false;
+        clearTimeout(noteSaveTimer);
+      }
+    }
+    studio?.refresh();
+  }
+  if (keys.has("widgets") || keys.has("focusTask") || keys.has("sessions")) studio?.refresh();
+  if (keys.has("note") && !notePending) elements.quickNote.value = desk().note;
   if (keys.has("layout")) applyLayout();
-  if (keys.has("background")) applyBackground();
+  else if (keys.has("background") || keys.has("scene") || keys.has("shootingStars")) applyBackground();
+  if (keys.has("tasks")) renderTasks();
   if (keys.has("searchEngine")) updateSearchEngineUI();
   if (keys.has("clockFormat")) updateClockControls();
   if ((keys.has("shortcuts") || keys.has("showAddTile")) && !activeDragId) renderShortcuts();
@@ -362,9 +474,13 @@ function flushNote() {
   if (!notePending) return;
   clearTimeout(noteSaveTimer);
   notePending = false;
-  state.note = elements.quickNote.value;
+  desk().note = elements.quickNote.value;
   // saveState starts the storage write synchronously, so it is sent even while the tab closes.
-  void saveState();
+  void saveState().then(saved => {
+    if (notePending) return;
+    elements.noteStatus.textContent = saved ? "Saved locally" : "Could not save";
+    if (saved) noteStatusTimer = setTimeout(() => elements.noteStatus.classList.remove("visible"), 1300);
+  });
 }
 
 function watchSavedState() {
@@ -419,11 +535,20 @@ function showToast(message) {
 function updateClock() {
   const now = new Date();
   const uses12Hour = state.clockFormat === "12";
-  elements.clock.textContent = new Intl.DateTimeFormat(undefined, {
+  const time = new Intl.DateTimeFormat(undefined, {
     hour: "2-digit",
     minute: "2-digit",
     hour12: uses12Hour
-  }).format(now);
+  }).formatToParts(now);
+  const period = time.find(part => part.type === "dayPeriod");
+  elements.clock.textContent = time.filter(part => part !== period).map(part => part.value).join("").trim();
+  if (period) {
+    const suffix = document.createElement("span");
+    suffix.className = time[0] === period ? "period prefix" : "period";
+    suffix.textContent = period.value;
+    if (time[0] === period) elements.clock.prepend(suffix);
+    else elements.clock.append(suffix);
+  }
   elements.date.textContent = new Intl.DateTimeFormat(undefined, {
     weekday: "long",
     month: "long",
@@ -433,6 +558,7 @@ function updateClock() {
   const hour = now.getHours();
   const greeting = hour < 5 ? "A quiet night." : hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
   elements.greeting.textContent = greeting;
+  if (elements.root.classList.contains("quiet-view")) updateQuietView();
 }
 
 function updateClockControls() {
@@ -600,7 +726,7 @@ async function applyTheme(theme = state.theme) {
 
 // boot.js replays this before the first paint of the next tab, before saved preferences load.
 const PAINT_HINT_KEY = "zenifiedPaint";
-const PAINT_HINT_ATTRIBUTES = ["data-theme", "data-layout", "data-auto-mode", "data-custom-colors"];
+const PAINT_HINT_ATTRIBUTES = ["data-theme", "data-layout", "data-scene", "data-auto-mode", "data-custom-colors"];
 
 function rememberPaintHint() {
   try {
@@ -864,8 +990,175 @@ function bindColorEvents() {
   });
 }
 
+function normalizeTasks(tasks) {
+  if (!Array.isArray(tasks)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const task of tasks) {
+    if (!task || typeof task.id !== "string" || !task.id || seen.has(task.id)
+      || typeof task.text !== "string" || !task.text.trim()) continue;
+    seen.add(task.id);
+    const day = typeof task.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(task.day) ? task.day : "";
+    result.push({ id: task.id, text: task.text.trim().slice(0, 120), done: task.done === true, ...(day ? { day } : {}) });
+    if (result.length === MAX_TASKS) break;
+  }
+  return result;
+}
+
+function renderTasks() {
+  studio?.planner();
+  const list = $("#tasks");
+  const active = document.activeElement;
+  const index = [...list.children].findIndex(item => item.contains(active));
+  const pending = desk().tasks.filter(task => !task.done).length;
+  list.replaceChildren();
+  for (const task of desk().tasks) {
+    const row = document.createElement("li");
+    const label = document.createElement("label");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = task.done;
+    checkbox.addEventListener("change", () => {
+      task.done = checkbox.checked;
+      void saveTasks();
+    });
+    label.append(checkbox, document.createTextNode(task.text));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Delete ${task.text}`);
+    remove.append(svg("m6 6 12 12M6 18 18 6"));
+    remove.addEventListener("click", () => {
+      desk().tasks = desk().tasks.filter(item => item.id !== task.id);
+      void saveTasks();
+    });
+    const plan = document.createElement("button");
+    plan.type = "button";
+    plan.textContent = task.day ? task.day.slice(5) : "Today";
+    plan.title = "Edit task or date";
+    plan.addEventListener("click", () => studio?.editTask(task));
+    row.append(label, plan, remove);
+    list.append(row);
+  }
+  $("#taskCount").textContent = pending;
+  $("#taskCount").hidden = !pending;
+  $("#taskStatus").textContent = !desk().tasks.length ? "No tasks yet" : pending ? `${pending} remaining` : "All done!";
+  $("#clearDone").hidden = pending === desk().tasks.length;
+  if (index >= 0) {
+    const row = list.children[Math.min(index, list.children.length - 1)];
+    (row?.querySelector(active.localName) || $("#taskInput")).focus();
+  }
+}
+
+async function saveTasks() {
+  renderTasks();
+  if (!await saveState()) $("#taskStatus").textContent = "Could not save tasks";
+}
+
+function renderScene() {
+  const scene = desk().scene === "photo" && !backgroundImage ? "orbit" : desk().scene;
+  elements.root.dataset.scene = scene;
+  studio?.scene(scene);
+  $("#sceneName").textContent = SCENES[scene];
+  $$("[data-scene-choice]").forEach(button => {
+    button.setAttribute("aria-pressed", String(button.dataset.sceneChoice === scene));
+  });
+  $("#photoChoice").textContent = backgroundImage ? "Your photo" : "+ Add photo";
+  $("#motionToggle").checked = state.shootingStars;
+  $("#motionToggle").disabled = scene === "photo";
+  $("#starlight").hidden = !state.shootingStars;
+  $("#starlight").dataset.paused = String(document.hidden);
+}
+
+function updateQuietView() {
+  if (state.focus.running) $("#quietTime").textContent = elements.focusTime.textContent;
+  else $("#quietTime").replaceChildren(...Array.from(elements.clock.childNodes, node => node.cloneNode(true)));
+  $("#quietLabel").textContent = state.focus.running ? state.focusTask?.text || "Focus" : elements.date.textContent;
+}
+
+function setQuietView(enabled) {
+  elements.root.classList.toggle("quiet-view", enabled);
+  studio?.quiet(enabled);
+  if (enabled) {
+    updateQuietView();
+    $("#leaveQuiet").focus();
+  } else if (state.layout === "astra") {
+    $("#quietButton").focus();
+  }
+}
+
+function bindAstra() {
+  matchMedia("(max-width: 955px)").addEventListener("change", updateSearchPlaceholder);
+  $("#taskForm").addEventListener("submit", event => {
+    event.preventDefault();
+    const input = $("#taskInput");
+    const text = input.value.trim();
+    if (!text) return;
+    if (desk().tasks.length >= MAX_TASKS) {
+      $("#taskStatus").textContent = `Task limit reached (${MAX_TASKS})`;
+      return;
+    }
+    desk().tasks.push({ id: crypto.randomUUID(), text, done: false, day: dateKey() });
+    input.value = "";
+    void saveTasks();
+    input.focus();
+    $("#tasks").lastElementChild.scrollIntoView({ block: "nearest" });
+  });
+  $("#clearDone").addEventListener("click", () => {
+    desk().tasks = desk().tasks.filter(task => !task.done);
+    void saveTasks();
+    $("#taskInput").focus();
+  });
+  $("#quietButton").addEventListener("click", () => setQuietView(true));
+  $("#leaveQuiet").addEventListener("click", () => setQuietView(false));
+  $("#notePanel").addEventListener("toggle", event => {
+    if (event.newState === "open") elements.quickNote.focus();
+    else flushNote();
+  });
+  $("#motionToggle").addEventListener("change", async event => {
+    state.shootingStars = event.target.checked;
+    renderScene();
+    if (!await saveState()) showToast("Could not save motion preference");
+  });
+  $$("[data-scene-choice]").forEach(button => {
+    button.addEventListener("click", async () => {
+      $("#scenePanel").hidePopover();
+      const scene = button.dataset.sceneChoice;
+      if (scene === "photo" && !backgroundImage) {
+        openDrawer("settings");
+        elements.chooseBackground.scrollIntoView({ block: "center" });
+        elements.chooseBackground.focus({ preventScroll: true });
+        return;
+      }
+      desk().scene = scene;
+      applyBackground();
+      if (!await saveState()) showToast("Could not save scene");
+    });
+  });
+  $$("[data-minutes]").forEach(button => {
+    button.addEventListener("click", async () => {
+      if (state.focus.running) return;
+      const total = Number(button.dataset.minutes) * 60;
+      state.focus = { ...DEFAULT_STATE.focus, total, remaining: total };
+      updateFocusUI();
+      if (!await saveState()) showToast("Could not save timer");
+    });
+  });
+}
+
 function applyLayout(layout = state.layout) {
+  const astra = layout === "astra";
+  if (!astra) {
+    elements.root.classList.remove("quiet-view");
+    studio?.quiet(false);
+    $$(":popover-open").forEach(panel => panel.hidePopover());
+  }
+  for (const panel of [$("#focusPanel"), $("#notePanel")]) {
+    if (astra) panel.setAttribute("popover", "auto");
+    else panel.removeAttribute("popover");
+  }
   elements.root.dataset.layout = layout;
+  studio?.layout(astra);
+  applyBackground();
   $$('[data-layout-choice]', elements.layoutGrid).forEach(button => {
     const selected = button.dataset.layoutChoice === layout;
     button.classList.toggle("active", selected);
@@ -902,10 +1195,14 @@ async function loadBackground() {
 }
 
 function applyBackground() {
+  const previous = elements.root.dataset.scene;
+  renderScene();
+  if (previous !== elements.root.dataset.scene) rememberPaintHint();
   const hasImage = Boolean(backgroundImage);
+  const showImage = hasImage && (state.layout !== "astra" || desk().scene === "photo");
   const imageStyle = hasImage ? `url("${backgroundImage}")` : "none";
-  elements.root.dataset.customBackground = String(hasImage);
-  elements.customBackground.hidden = !hasImage;
+  elements.root.dataset.customBackground = String(showImage);
+  elements.customBackground.hidden = !showImage;
   elements.customBackground.style.backgroundImage = imageStyle;
   elements.customBackground.style.backgroundPosition = state.background.position;
   elements.customBackground.style.setProperty("--background-blur", `${state.background.blur}px`);
@@ -973,6 +1270,10 @@ async function chooseBackground(event) {
       localStorage.setItem(BACKGROUND_KEY, picture);
     }
     backgroundImage = picture;
+    if (desk().scene !== "photo") {
+      desk().scene = "photo";
+      if (!await saveState()) showToast("Could not save scene preference");
+    }
     elements.backgroundStatus.textContent = "Picture saved in this browser. Adjust its appearance below.";
     showToast("Background picture saved");
   } catch (error) {
@@ -1034,8 +1335,15 @@ function renderSearchEngines() {
   updateSearchEngineUI();
 }
 
+function updateSearchPlaceholder() {
+  const engine = SEARCH_ENGINES[state.searchEngine].name;
+  elements.searchInput.placeholder = matchMedia("(max-width: 955px)").matches
+    ? "Search the web" : `Search ${engine} or enter an address`;
+}
+
 function updateSearchEngineUI() {
   if (!SEARCH_ENGINES[state.searchEngine]) state.searchEngine = "duckduckgo";
+  updateSearchPlaceholder();
   const engine = SEARCH_ENGINES[state.searchEngine];
   elements.engineGlyph.textContent = engine.glyph;
   elements.engineLabel.textContent = engine.name;
@@ -1376,11 +1684,17 @@ function shortcutInitial(shortcut) {
   return (shortcut.name || new URL(shortcut.url).hostname || "?").trim().charAt(0).toUpperCase();
 }
 
+const LOCAL_ICONS = new Map([
+  ["github.com", "github"], ["youtube.com", "youtube"], ["reddit.com", "reddit"],
+  ["mail.google.com", "gmail"], ["calendar.google.com", "calendar"]
+]);
+
 function shortcutFaviconUrl(shortcutUrl) {
   try {
     const url = new URL(shortcutUrl);
     if (url.protocol !== "https:") return null;
-    return new URL("/favicon.ico", url.origin).href;
+    const local = LOCAL_ICONS.get(url.hostname.replace(/^www\./, ""));
+    return local ? `icons/${local}.svg` : new URL("/favicon.ico", url.origin).href;
   } catch {
     return null;
   }
@@ -1392,7 +1706,7 @@ function shortcutOrderFromGrid() {
 
 function beginShortcutDrag(id, wrapper, mode) {
   activeDragId = id;
-  dragStartOrder = state.shortcuts.map(shortcut => shortcut.id).join("|");
+  dragStartOrder = desk().shortcuts.map(shortcut => shortcut.id).join("|");
   wrapper.classList.add("dragging", `${mode}-dragging`);
   wrapper.setAttribute("aria-grabbed", "true");
   elements.shortcutGrid.classList.add("is-reordering");
@@ -1413,14 +1727,14 @@ function moveDraggedShortcut(clientX, clientY) {
 function finishShortcutDrag() {
   if (!activeDragId) return;
   const newOrder = shortcutOrderFromGrid();
-  const shortcutsById = new Map(state.shortcuts.map(shortcut => [shortcut.id, shortcut]));
+  const shortcutsById = new Map(desk().shortcuts.map(shortcut => [shortcut.id, shortcut]));
   const reordered = newOrder.map(id => shortcutsById.get(id)).filter(Boolean);
-  state.shortcuts.forEach(shortcut => {
+  desk().shortcuts.forEach(shortcut => {
     if (!newOrder.includes(shortcut.id)) reordered.push(shortcut);
   });
-  state.shortcuts = reordered;
+  desk().shortcuts = reordered;
 
-  const changed = dragStartOrder !== state.shortcuts.map(shortcut => shortcut.id).join("|");
+  const changed = dragStartOrder !== desk().shortcuts.map(shortcut => shortcut.id).join("|");
   $$(".shortcut", elements.shortcutGrid).forEach(item => {
     item.classList.remove("dragging", "pointer-dragging", "native-dragging");
     item.setAttribute("aria-grabbed", "false");
@@ -1436,15 +1750,16 @@ function finishShortcutDrag() {
 }
 
 function moveShortcutWithKeyboard(id, key) {
-  const currentIndex = state.shortcuts.findIndex(shortcut => shortcut.id === id);
+  const currentIndex = desk().shortcuts.findIndex(shortcut => shortcut.id === id);
   if (currentIndex < 0) return;
-  const columns = Math.max(1, getComputedStyle(elements.shortcutGrid).gridTemplateColumns.split(" ").length);
+  const tiles = $$(".shortcut", elements.shortcutGrid);
+  const columns = tiles.filter(tile => tile.offsetTop === tiles[0].offsetTop).length || 1;
   const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns };
-  const targetIndex = Math.max(0, Math.min(state.shortcuts.length - 1, currentIndex + offsets[key]));
+  const targetIndex = Math.max(0, Math.min(desk().shortcuts.length - 1, currentIndex + offsets[key]));
   if (targetIndex === currentIndex) return;
 
-  const [shortcut] = state.shortcuts.splice(currentIndex, 1);
-  state.shortcuts.splice(targetIndex, 0, shortcut);
+  const [shortcut] = desk().shortcuts.splice(currentIndex, 1);
+  desk().shortcuts.splice(targetIndex, 0, shortcut);
   renderShortcuts();
   void saveState();
   showToast(`${shortcut.name} moved to position ${targetIndex + 1}`);
@@ -1499,7 +1814,7 @@ function attachShortcutReordering(wrapper, handle, shortcut) {
 function renderShortcuts() {
   elements.shortcutGrid.replaceChildren();
 
-  state.shortcuts.slice(0, MAX_SHORTCUTS).forEach(shortcut => {
+  desk().shortcuts.slice(0, MAX_SHORTCUTS).forEach(shortcut => {
     const wrapper = document.createElement("div");
     wrapper.className = "shortcut";
 
@@ -1521,6 +1836,7 @@ function renderShortcuts() {
     if (faviconUrl) {
       const favicon = document.createElement("img");
       favicon.className = "shortcut-favicon";
+      if (faviconUrl === "icons/github.svg") icon.classList.add("github");
       favicon.src = faviconUrl;
       favicon.alt = "";
       favicon.width = 28;
@@ -1562,7 +1878,7 @@ function renderShortcuts() {
     elements.shortcutGrid.append(wrapper);
   });
 
-  if (state.showAddTile && state.shortcuts.length < MAX_SHORTCUTS) {
+  if (state.showAddTile && desk().shortcuts.length < MAX_SHORTCUTS) {
     const add = document.createElement("button");
     add.type = "button";
     add.className = "add-shortcut";
@@ -1577,7 +1893,7 @@ function renderShortcuts() {
     elements.shortcutGrid.append(add);
   }
 
-  const atLimit = state.shortcuts.length >= MAX_SHORTCUTS;
+  const atLimit = desk().shortcuts.length >= MAX_SHORTCUTS;
   elements.addShortcutTop.disabled = atLimit;
   elements.addShortcutTop.title = atLimit ? `Maximum of ${MAX_SHORTCUTS} shortcuts reached` : "Add a shortcut";
   elements.showAddTile.checked = state.showAddTile;
@@ -1617,10 +1933,10 @@ async function saveShortcut(event) {
 
   const id = elements.shortcutId.value;
   if (id) {
-    const existing = state.shortcuts.find(shortcut => shortcut.id === id);
+    const existing = desk().shortcuts.find(shortcut => shortcut.id === id);
     if (existing) Object.assign(existing, { name, url });
-  } else if (state.shortcuts.length < MAX_SHORTCUTS) {
-    state.shortcuts.push({
+  } else if (desk().shortcuts.length < MAX_SHORTCUTS) {
+    desk().shortcuts.push({
       id: globalThis.crypto?.randomUUID?.() || `shortcut-${Date.now()}`,
       name,
       url
@@ -1636,7 +1952,7 @@ async function saveShortcut(event) {
 async function deleteCurrentShortcut() {
   const id = elements.shortcutId.value;
   if (!id) return;
-  state.shortcuts = state.shortcuts.filter(shortcut => shortcut.id !== id);
+  desk().shortcuts = desk().shortcuts.filter(shortcut => shortcut.id !== id);
   await saveState();
   renderShortcuts();
   closeShortcutDialog();
@@ -1817,7 +2133,7 @@ async function loadBookmarks(force = false) {
 
 // An open drawer behaves like a dialog: the page behind it cannot take focus.
 function setPageInert(inert) {
-  $$(".topbar, .page-shell, .footer").forEach(region => { region.inert = inert; });
+  $$(".topbar, .page-shell, .footer, .dock, .board").forEach(region => { region.inert = inert; });
 }
 
 function openDrawer(name) {
@@ -1875,12 +2191,20 @@ function updateFocusUI() {
   const minutes = Math.floor(state.focus.remaining / 60);
   const seconds = state.focus.remaining % 60;
   elements.focusTime.textContent = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  $("#focusLabel").textContent = state.focus.running ? elements.focusTime.textContent : "Focus";
+  if (elements.root.classList.contains("quiet-view")) updateQuietView();
+  $$("[data-minutes]").forEach(button => {
+    const selected = String(Number(button.dataset.minutes) * 60 === state.focus.total);
+    if (button.getAttribute("aria-pressed") !== selected) button.setAttribute("aria-pressed", selected);
+    button.disabled = state.focus.running;
+  });
   elements.focusToggle.classList.toggle("running", state.focus.running);
   elements.focusToggle.setAttribute("aria-label", state.focus.running ? "Pause focus timer" : "Start focus timer");
   elements.focusStatus.textContent = state.focus.completed
     ? "A focused moment, complete"
     : state.focus.running ? "Protect this time" : state.focus.remaining < state.focus.total ? "Paused" : "Ready when you are";
   const progress = Math.max(0, Math.min(100, ((state.focus.total - state.focus.remaining) / state.focus.total) * 100));
+  studio?.timer(progress);
   elements.focusProgress.style.setProperty("--timer-progress", `${progress}%`);
 }
 
@@ -1907,7 +2231,9 @@ async function toggleFocus() {
 }
 
 async function resetFocus() {
-  state.focus = clone(DEFAULT_STATE.focus);
+  state.focusTask = null;
+  studio?.planner();
+  state.focus = { ...DEFAULT_STATE.focus, total: state.focus.total, remaining: state.focus.total };
   clearInterval(focusInterval);
   updateFocusUI();
   await saveState();
@@ -1916,6 +2242,7 @@ async function resetFocus() {
 
 function completeFocus() {
   if (!state.focus.running) return;
+  recordSession(state.focus);
   state.focus.running = false;
   state.focus.endAt = null;
   state.focus.remaining = 0;
@@ -1927,16 +2254,11 @@ function completeFocus() {
 
 function handleNoteInput() {
   clearTimeout(noteSaveTimer);
+  clearTimeout(noteStatusTimer);
   notePending = true;
   elements.noteStatus.textContent = "Saving…";
   elements.noteStatus.classList.add("visible");
-  noteSaveTimer = setTimeout(async () => {
-    notePending = false;
-    state.note = elements.quickNote.value;
-    await saveState();
-    elements.noteStatus.textContent = "Saved locally";
-    setTimeout(() => elements.noteStatus.classList.remove("visible"), 1300);
-  }, 450);
+  noteSaveTimer = setTimeout(flushNote, 450);
 }
 
 function insertTypedCharacter(input, character) {
@@ -1953,6 +2275,12 @@ function insertTypedCharacter(input, character) {
 }
 
 function handleGlobalKeydown(event) {
+  if ($("dialog[open]")) return;
+  if (elements.root.classList.contains("quiet-view")) {
+    if (event.key === "Escape") setQuietView(false);
+    return;
+  }
+  if ($(":popover-open")) return;
   const targetIsField = /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) || event.target.isContentEditable;
   const targetIsInteractive = Boolean(event.target.closest?.("button, a, summary, [role='button']"));
 
@@ -1966,6 +2294,7 @@ function handleGlobalKeydown(event) {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     closeDrawers();
+    if (state.layout === "astra") return studio.launch();
     elements.searchInput.focus();
     elements.searchInput.select();
     return;
@@ -2006,6 +2335,7 @@ function handleGlobalKeydown(event) {
 }
 
 function bindEvents() {
+  bindAstra();
   bindColorEvents();
   elements.searchForm.addEventListener("submit", handleSearch);
   elements.searchInput.addEventListener("input", scheduleSearchSuggestions);
@@ -2072,6 +2402,7 @@ function bindEvents() {
   });
   document.addEventListener("visibilitychange", () => {
     elements.themeDecorations.dataset.paused = String(document.hidden);
+    $("#starlight").dataset.paused = String(document.hidden);
   });
 
   elements.chooseBackground.addEventListener("click", () => elements.backgroundFile.click());
@@ -2136,14 +2467,23 @@ function bindEvents() {
 
 async function initialize() {
   updateClock();
-  setInterval(updateClock, 1000);
+  // Only rebuild the localized clock when the displayed minute changes.
+  let minute = Math.floor(Date.now() / 60000);
+  setInterval(() => {
+    const current = Math.floor(Date.now() / 60000);
+    if (current === minute) return;
+    minute = current;
+    updateClock();
+    studio?.checkDate();
+  }, 1000);
   await loadState();
   await loadBackground();
+  studio = createStudio();
 
-  elements.quickNote.value = state.note;
+  elements.quickNote.value = desk().note;
   renderSearchEngines();
   applyLayout();
-  applyBackground();
+  renderTasks();
   renderShortcuts();
   updateClockControls();
   updateFocusUI();

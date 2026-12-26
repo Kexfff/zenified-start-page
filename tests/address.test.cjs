@@ -64,3 +64,10 @@ test('the paint hint only applies plain tokens and color values before first pai
   assert.deepEqual([...properties], [['--accent', '#d5678b'], ['--shadow', '0 24px 70px rgba(0, 0, 0, .3)']]);
   assert.equal(root.style.colorScheme, 'light');
 });
+
+test('default shortcuts use packaged icons and other icons stay on their HTTPS origin', () => {
+  const run = app();
+  assert.equal(run('DEFAULT_SHORTCUTS.every(s => shortcutFaviconUrl(s.url).startsWith("icons/"))'), true);
+  assert.equal(run('shortcutFaviconUrl("https://example.org/news")'), 'https://example.org/favicon.ico');
+  assert.equal(run('shortcutFaviconUrl("http://localhost:3000")'), null);
+});
